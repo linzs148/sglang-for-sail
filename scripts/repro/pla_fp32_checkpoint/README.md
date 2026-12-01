@@ -1,138 +1,256 @@
-# FP32 PLA checkpoint and rate8 timeout reproduction
+# 复现 PR82 PLA checkpoint 超时问题
 
-This directory reproduces the PR82 PLA checkpoint timeout on real 20K serving inputs. It does **not** enable the Triton checkpoint fallback and does not apply any BF16-resident or Decode compatibility patch.
+本文给出可直接执行的复现步骤。目标是复现 **PR82 原生 PLA checkpoint 在真实 20K 输入下导致的 rate8/KV 等待超时**，不是验证 Triton workaround。
 
-## Exact versions
+## 1. 环境
 
-- PLA PR82 head: `d1641fa530075a3c2156d265ceba3a479e83b2c1`
-- PLA base: `9ba5099f7cc857c750f7a580ec64d694addb22ed`
-- Raw PR82 wheel SHA256: `e922e0c94b7d5539b265d92a2b02d9a1e5b4dee63ca5adec28381011e7c06947`
-- Torch: 2.13
-- PPU SDK: 2.2.1 / SM89
-- Model: `/f-model/GLM-5.3-Flash-Quant-W-FP8-PerChannel-A-FP8-PerToken`
-- Public checkpoint: FP32
-- Resident accumulation: FP32
-- Verified execution: c87 Prefill CP8, c88 Decode DP8 and Router, Mooncake RDMA
+本文使用：
 
-The SGLang wrapper uses PLA for both ordinary prefill and sparse tracking. PR82 removed `state_accum_dtype` from the Python API, so the wrapper does not pass it.
+- c87：Prefill CP8
+- c88：Decode DP8 + Router + benchmark client
+- 容器：`lzs_v0.5.23_1125`
+- PPU：SM89，SDK 2.2.1，Torch 2.13
+- 模型：`/f-model/GLM-5.3-Flash-Quant-W-FP8-PerChannel-A-FP8-PerToken`
+- PLA PR82：`d1641fa530075a3c2156d265ceba3a479e83b2c1`
+- Public checkpoint：FP32
+- Resident accumulation：FP32
+- **不使用 Triton checkpoint fallback，不使用 BF16 resident 或 Decode 兼容补丁**
 
-## Build PR82 and install its wheel
+先切换到复现分支：
+
+```bash
+export SGLANG_SRC=/o-work/lzs/opensource/sglang-for-sail
+git -C "$SGLANG_SRC" switch lzs/pla-fp32-checkpoint-repro
+```
+
+设置输出目录和依赖路径：
 
 ```bash
 export RUN=/o-work/lzs/GLM-5.3-Flash/1201/c87/pr82_repro
-mkdir -p "$RUN"
-git clone https://github.com/t-head/pla.git "$RUN/pla_source"
-git -C "$RUN/pla_source" fetch origin pull/82/head
-git -C "$RUN/pla_source" checkout d1641fa530075a3c2156d265ceba3a479e83b2c1
-
-export PPU_ACTLIZE_DIR=/o-work/lzs/GLM-5.3-Flash/1130/c63/pla_pr80_ab/candidate_bf16/actlize
-export PLA_BUILD_NAMESPACE=pla.decode,pla.decode.kda_mtp_sglang,pla.decode.kda_replayssm_vllm,pla.prefill.flashkdapro
-cd "$RUN/pla_source"
-python3 setup.py bdist_wheel
-python3 -m pip install --no-deps --target "$RUN/runtime" "$RUN/pla_source/dist/pla-1.1.0-cp312-cp312-linux_x86_64.whl"
-```
-
-Set the integration paths before launching:
-
-```bash
 export PLA_REPRO_RUN_ROOT="$RUN"
-export PLA_SGLANG_SOURCE=/path/to/sglang-for-sail
+export PLA_SGLANG_SOURCE="$SGLANG_SRC"
 export PLA_PREVIOUS_RUNTIME=/o-work/lzs/GLM-5.3-Flash/1124/c87/runtime
 export VLLM_PYTHON=/o-work/lzs/GLM-5.3-Flash/1107/c219/vllm_venv/bin/python
+mkdir -p "$RUN"
 ```
 
-`launch_integrated.py` starts with FP32 public state and `--mamba-ssm-accum-dtype float32`.
+## 2. 构建原始 PR82 wheel
 
-## Start Prefill, Decode and Router
-
-On c87:
+在 c87 容器中执行：
 
 ```bash
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/launch_integrated.py launch prefill --run-root "$RUN"
+docker exec -w "$RUN" lzs_v0.5.23_1125 bash -c '
+  set -e
+  git clone https://github.com/t-head/pla.git pla_source
+  git -C pla_source fetch origin pull/82/head
+  git -C pla_source checkout d1641fa530075a3c2156d265ceba3a479e83b2c1
+  export PPU_ACTLIZE_DIR=/o-work/lzs/GLM-5.3-Flash/1130/c63/pla_pr80_ab/candidate_bf16/actlize
+  export PLA_BUILD_NAMESPACE=pla.decode,pla.decode.kda_mtp_sglang,pla.decode.kda_replayssm_vllm,pla.prefill.flashkdapro
+  cd pla_source
+  python3 setup.py bdist_wheel
+  python3 -m pip install --no-deps --target "$PLA_REPRO_RUN_ROOT/runtime" dist/pla-1.1.0-cp312-cp312-linux_x86_64.whl
+'
 ```
 
-On c88:
+本文使用的原始 wheel SHA256：
+
+```text
+e922e0c94b7d5539b265d92a2b02d9a1e5b4dee63ca5adec28381011e7c06947
+```
+
+如果已有同版本 wheel，可以跳过构建，直接安装：
 
 ```bash
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/launch_integrated.py launch decode --run-root "$RUN"
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/launch_integrated.py launch router --run-root "$RUN" --prefill-host 172.17.0.87 --decode-host 172.17.0.88
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/wait_ready.py
+docker exec lzs_v0.5.23_1125 \
+  python3 -m pip install --no-deps --target "$RUN/runtime" \
+  /path/to/pla-1.1.0-cp312-cp312-linux_x86_64.whl
 ```
 
-Warm up the endpoint once:
+## 3. 启动全 FP32 PD 服务
+
+### c87：启动 Prefill
 
 ```bash
-bash /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/warmup.sh
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/launch_integrated.py" \
+  launch prefill --run-root "$RUN"
 ```
 
-## Run rate8 and take the second round
+启动参数必须包含：
 
-The workload is fixed by `run_evaluations.py`:
+```text
+--mamba-ssm-dtype float32
+--mamba-ssm-accum-dtype float32
+```
 
-- rate=8, seed=10801
-- 500 prompts, 20 prefixes
-- prefix length 17408, suffix length 3072, output length 200
+### c88：启动 Decode 和 Router
+
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/launch_integrated.py" \
+  launch decode --run-root "$RUN"
+
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/launch_integrated.py" \
+  launch router --run-root "$RUN" \
+  --prefill-host 172.17.0.87 --decode-host 172.17.0.88
+```
+
+等待服务健康：
+
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/wait_ready.py"
+```
+
+预热一次：
+
+```bash
+docker exec lzs_v0.5.23_1125 \
+  bash "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/warmup.sh"
+```
+
+## 4. 执行第一遍 rate8
+
+在 c88 执行：
+
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/run_evaluations.py" rate8
+```
+
+压测参数固定为：
+
+- rate=8
+- seed=10801
+- 500 prompts，20 prefixes
+- prefix 17408，suffix 3072，output 200
 - `cache_salt=run-004`
-- cache flush before each round
-- two independent rounds; compare round 2
+- 每轮前 flush P/D cache
 
-```bash
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/run_evaluations.py rate8
+当前 PR82 通常在约 350 秒后出现：
+
+```text
+Request ... timed out after 300.0s in KVPoll.WaitingForInput
 ```
 
-The current PR82 candidate fails in round 1 because of the KV waiting timeout, so the stock loop stops before round 2. To reproduce the explicit second round, stop and relaunch the same services, run warmup once, then execute:
+客户端同时出现：
 
-```bash
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/run_evaluations_second.py rate8
+```text
+Never received a valid chunk to calculate TTFT
 ```
 
-Stop services:
+第一遍预期审计结果：
 
-```bash
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/launch_integrated.py stop router --run-root "$RUN"
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/launch_integrated.py stop decode --run-root "$RUN"
-python3 /path/to/sglang-for-sail/scripts/repro/pla_fp32_checkpoint/launch_integrated.py stop prefill --run-root "$RUN"
+```text
+405 audited / 401 successful / 80,200 generated tokens
 ```
 
-## Expected result
+服务日志位于：
 
-PR82 raw FP32 PLA checkpoint:
+```text
+$RUN/logs/prefill_server.log
+$RUN/logs/decode_server.log
+$RUN/rate8/round1/output.log
+$RUN/rate8/round1/request_audit.jsonl
+```
 
-| Round | Audited | Successful | Generated tokens | Result |
-|---|---:|---:|---:|---|
-| R1 | 405 | 401 | 80,200 | KV waiting timeout after about 350 s |
-| R2 | 403 | 401 | 80,200 | KV waiting timeout after about 350 s |
+## 5. 停止并重新启动，显式执行第二遍
 
-The timeout mechanism is:
+由于第一遍失败会让标准脚本提前退出，必须显式执行 `repetition=2`，不能只写“测两遍”。
 
-1. Real inputs still take about 121.36 ms in the condition-dependent PLA repair path, while synthetic checkpoint inputs take about 1.69 ms.
-2. KDA EXTEND and DRAFT layers amplify this into multi-second Prefill latency.
-3. New work arrives at 8 requests/s, so Prefill queues grow.
-4. Decode waits in `KVPoll.WaitingForInput` and aborts after 300 seconds without receiving KV.
-5. The client then reports `Never received a valid chunk`.
+### 停止当前服务
 
-The 300-second transfer timeout is a consequence of unsustainable Prefill, not a Mooncake root cause. Increasing the timeout only delays the failure.
+c88：
 
-External FP32 R2 on the same nodes completes 500/500:
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/launch_integrated.py" \
+  stop router --run-root "$RUN"
+```
 
-- Output throughput: 1524.42 tok/s
-- Mean TTFT: 6270.95 ms
-- Mean TPOT: 16.58 ms
+c87：
 
-## Included evidence
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/launch_integrated.py" \
+  stop prefill --run-root "$RUN"
+```
 
-- `results.json`: exact PR82 R1/R2 and external R2 results
-- `unit_results.json`: dispatch, TC02, MTP, vLLM and operator results
-- `source_manifest.json`: source hashes, API policy and raw wheel hash
-- `launch_integrated.py`: FP32 PD startup and safe process-group shutdown
-- `bench_fixed.py`: benchmark client with per-request audit
-- `run_evaluations.py`: warmup/cache-flush and two-round protocol
-- `run_evaluations_second.py`: explicit `repetition=2` path
-- `wait_ready.py`, `warmup.sh`: readiness and warmup helpers
+c88：
 
-Raw PR82 tests already validated on PPU:
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/launch_integrated.py" \
+  stop decode --run-root "$RUN"
+```
 
-- Dispatch: 39 tests + 99 subtests
-- TC02/checkpoint/Graph: 196/196
-- SGLang MTP Decode: 33/33
-- vLLM functional: 77/77
+保留当前 `rate8` 目录，重新启动三个服务并再次 warmup，然后执行：
+
+```bash
+docker exec lzs_v0.5.23_1125 \
+  python3 "$SGLANG_SRC/scripts/repro/pla_fp32_checkpoint/run_evaluations_second.py" rate8
+```
+
+第二遍写入：
+
+```text
+$RUN/rate8/round2/output.log
+$RUN/rate8/round2/request_audit.jsonl
+```
+
+第二遍预期结果：
+
+```text
+403 audited / 401 successful / 80,200 generated tokens
+```
+
+**两遍都以第二遍为正式结果；当前 PR82 第二遍仍因 KV 等待超时失败，不应伪造 500/500 指标。**
+
+## 6. 为什么超时
+
+实际链路是：
+
+1. 真实输入仍进入 PLA condition-dependent repair 慢路径：约 121.36 ms，而合成输入约 1.69 ms。
+2. KDA EXTEND/DRAFT 多层调用将其放大成数秒 Prefill。
+3. rate=8 下新请求持续到达，Prefill 队列不可持续。
+4. Decode 在 `KVPoll.WaitingForInput` 中等待 KV，超过 300 秒后中止。
+5. 客户端因没有收到有效流式 chunk 而报错。
+
+所以，**300 秒超时是 Prefill 排队的结果，不是 Mooncake 首先发生故障。调大超时只会推迟失败。**
+
+## 7. external FP32 对照
+
+同节点、同负载的 external FP32 R2 结果：
+
+```text
+500/500 successful
+Output token throughput: 1524.42 tok/s
+Mean TTFT: 6270.95 ms
+Mean TPOT: 16.58 ms
+```
+
+这证明当前节点和负载可以稳定运行，PR82 超时来自真实输入下的 PLA Prefill/repair 路径。
+
+## 8. 原始单测结果
+
+原始 PR82 已通过：
+
+- Dispatch：39 项 + 99 子测试
+- TC02/checkpoint/Graph：196/196
+- SGLang MTP Decode：33/33
+- vLLM functional：77/77
+
+这些测试说明 PR82 的常规功能正确，但不能覆盖真实 20K serving 输入下的性能问题。
+
+## 9. 复现检查清单
+
+若没有复现超时，逐项检查：
+
+- 使用的是原始 PR82 `d1641fa...`，不是其他 PLA 版本。
+- 没有启用 Triton checkpoint fallback。
+- public checkpoint 和 resident 都是 FP32。
+- 使用 20K prefix-repetition 负载，而不是随机短输入。
+- 每轮前都 flush cache。
+- 使用 c87 Prefill + c88 Decode/Router 的 PD 配置。
+- 第二遍由 `run_evaluations_second.py` 显式执行，输出在 `rate8/round2`。
