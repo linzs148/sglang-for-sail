@@ -1,0 +1,14 @@
+{
+  "pr": 82,
+  "base_sha": "9ba5099f7cc857c750f7a580ec64d694addb22ed",
+  "head_sha": "d1641fa530075a3c2156d265ceba3a479e83b2c1",
+  "pr80_head_for_incremental_comparison": "7ed9190f09152ce53ec83914c6c3e08b2568eca2",
+  "source_archive_sha256": "b4ceef3056536de8ad3c0d6204e15626c7b0ac36c3fd75cba9951a12e95f9082",
+  "resident_policy": "FP32 only; state_accum_dtype removed from PR82 Python API",
+  "public_checkpoint_policy": "Existing SGLang BF16 checkpoint retained for endpoint; raw PR82 Decode requires FP32 h0 and will be validated before any compatibility patch",
+  "static_dispatch_tests": {
+    "passed": 39,
+    "subtests_passed": 99
+  },
+  "raw_wheel_sha256": "e922e0c94b7d5539b265d92a2b02d9a1e5b4dee63ca5adec28381011e7c06947"
+}

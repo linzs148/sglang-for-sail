@@ -1,0 +1,23 @@
+{
+  "head_sha": "d1641fa530075a3c2156d265ceba3a479e83b2c1",
+  "raw_wheel_sha256": "e922e0c94b7d5539b265d92a2b02d9a1e5b4dee63ca5adec28381011e7c06947",
+  "resident": "fp32_only",
+  "raw_pr82_tests": {
+    "dispatch": {"passed": 39, "subtests": 99},
+    "tc02": {"passed": 196, "failed": 0},
+    "mtp": {"passed": 33, "failed": 0},
+    "vllm_functional": {"passed": 77, "failed": 0}
+  },
+  "fp32_checkpoint_ms": {
+    "off": {"pla": 1.079117, "external": 1.713947, "ratio": 0.629609},
+    "minus_one": {"pla": 1.690396, "external": 1.805801, "ratio": 0.936092},
+    "zero": {"pla": 1.760392, "external": 1.831355, "ratio": 0.961251},
+    "mid": {"pla": 1.690385, "external": 1.822145, "ratio": 0.927690}
+  },
+  "trigger_mid_fp32_ms": {
+    "duplicate_k": {"pla": 1.879560, "external": 1.856580, "ratio": 1.012378},
+    "saturated_beta": {"pla": 1.875870, "external": 1.862270, "ratio": 1.007303}
+  },
+  "real_input_fp32_ms": 121.36170959472656,
+  "note": "Synthetic and explicit-trigger performance is competitive, but the captured real serving input still exercises a slower condition-dependent path."
+}

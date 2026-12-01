@@ -1,0 +1,33 @@
+{
+  "pr82_head": "d1641fa530075a3c2156d265ceba3a479e83b2c1",
+  "nodes": {"build_and_prefill": "c87", "decode_router_client": "c88", "interrupted_nodes": "c88 was initially busy and c63 later exited with unrelated DP8-15 jobs appearing; all interrupted runs are archived and excluded."},
+  "resident": "float32",
+  "public_checkpoint": "float32",
+  "raw_wheel_sha256": "e922e0c94b7d5539b265d92a2b02d9a1e5b4dee63ca5adec28381011e7c06947",
+  "compatible_wheel_sha256": "2de6f7af80ab94626155820b18628e1020483266859748b9a5864aba8656d8e0",
+  "final_endpoint": "Raw PR82 wheel with FP32 public checkpoint and FP32 resident; BF16 checkpoint runs were archived and superseded after user clarification.",
+  "raw_pr82_unit": {"dispatch": 39, "tc02": 196, "mtp": 33, "vllm_functional": 77},
+  "compatible_retest": {"tc02": 196, "mtp": 37},
+  "operator_fp32": {
+    "off": {"pla_ms": 1.079117, "external_ms": 1.713947},
+    "minus_one": {"pla_ms": 1.690396, "external_ms": 1.805801},
+    "zero": {"pla_ms": 1.760392, "external_ms": 1.831355},
+    "mid": {"pla_ms": 1.690385, "external_ms": 1.822145},
+    "duplicate_k_mid": {"pla_ms": 1.879560, "external_ms": 1.856580},
+    "saturated_beta_mid": {"pla_ms": 1.875870, "external_ms": 1.862270},
+    "real_input_ms": 121.36170959472656
+  },
+  "warmup": {"successful": 20, "failed": 0, "duration_s": 131.24, "mean_ttft_ms": 72990.44},
+  "candidate_rate8": {
+    "selected_repetition": 2,
+    "completed": false,
+    "round1": {"audited_requests": 405, "successful_requests": 401, "generated_tokens": 80200},
+    "round2": {"elapsed_at_abort_s": 350, "audited_requests": 403, "successful_requests": 401, "generated_tokens": 80200, "failure": "KV transfer waiting timeout after 300 seconds"}
+  },
+  "external_rate8": {
+    "round1": {"successful": 500, "output_token_throughput_tok_s": 1527.29, "mean_ttft_ms": 6471.05, "mean_tpot_ms": 16.66},
+    "round2": {"successful": 500, "output_token_throughput_tok_s": 1524.42, "mean_ttft_ms": 6270.95, "mean_tpot_ms": 16.58}
+  },
+  "cache_save": "Both c87/c88 save_cache.sh calls failed because /root/.deep_gemm does not exist; task-local caches remain available.",
+  "devices": "c87 and c88 released after final PR82/external tests"
+}
